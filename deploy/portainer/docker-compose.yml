@@ -1,3 +1,14 @@
+# Langfuse v4 staged migration flags — see deploy/portainer/LANGFUSE_V4_MIGRATION.md
+# STAGE 1 (legacy): v4 runs with v3 ingestion + read behavior while the schema
+# migrates, so existing producers on older Langfuse SDKs keep working. Advance to
+# STAGE 2 (dual), then STAGE 3 (events_only / v4 defaults), per the runbook. Edit
+# here once — the anchor keeps langfuse-web and langfuse-worker identical.
+x-langfuse-v4-migration: &langfuse-v4-migration
+  LANGFUSE_MIGRATION_V4_WRITE_MODE: legacy
+  LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR: dual_write
+  LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "false"
+  LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL: "false"
+
 services:
   langflow:
     image: langflowai/langflow:1.9.2
@@ -42,7 +53,7 @@ services:
       retries: 10
 
   litellm:
-    image: ghcr.io/berriai/litellm:litellm_stable_release_branch-v1.68.0-stable
+    image: ghcr.io/berriai/litellm:v1.83.14-stable
     restart: unless-stopped
     container_name: portainer-litellm
     ports:
@@ -62,7 +73,7 @@ services:
       - "host.docker.internal:host-gateway"
 
   langfuse-worker:
-    image: langfuse/langfuse-worker:3
+    image: langfuse/langfuse-worker:4
     restart: unless-stopped
     container_name: portainer-langfuse-worker
     depends_on: &langfuse-depends-on
@@ -77,26 +88,28 @@ services:
     ports:
       - "3030:3030"
     environment:
-      - DATABASE_URL=${LANGFUSE_DATABASE_URL}
+      <<: *langfuse-v4-migration
+      DATABASE_URL: ${LANGFUSE_DATABASE_URL}
     env_file:
       - ../../stack.env
       - stack.env
 
   langfuse-web:
-    image: langfuse/langfuse:3
+    image: langfuse/langfuse:4
     container_name: portainer-langfuse-web
     restart: unless-stopped
     depends_on: *langfuse-depends-on
     ports:
       - "3000:3000"
     environment:
-      - DATABASE_URL=${LANGFUSE_DATABASE_URL}
+      <<: *langfuse-v4-migration
+      DATABASE_URL: ${LANGFUSE_DATABASE_URL}
     env_file:
       - ../../stack.env
       - stack.env
 
   clickhouse:
-    image: clickhouse/clickhouse-server
+    image: clickhouse/clickhouse-server:26.3.62.3
     container_name: portainer-clickhouse
     restart: unless-stopped
     user: "101:101"
@@ -150,7 +163,7 @@ services:
       - stack.env
 
   n8n:
-    image: docker.n8n.io/n8nio/n8n:2.2.4
+    image: docker.n8n.io/n8nio/n8n:2.49.9
     container_name: portainer-n8n
     restart: unless-stopped
     ports:
@@ -206,7 +219,7 @@ services:
       - "3017:80"
 
   open-webui:
-    image: ghcr.io/open-webui/open-webui:main
+    image: ghcr.io/open-webui/open-webui:v0.13.5
     container_name: portainer-open-webui
     restart: unless-stopped
     ports:
