@@ -28,7 +28,7 @@ Official guide: https://langfuse.com/self-hosting/upgrade/upgrade-guides/upgrade
 | Service | Before | After |
 |---|---|---|
 | `langfuse-web` / `langfuse-worker` | `:3` | `:4` |
-| `clickhouse` | `clickhouse-server` (unpinned) | `clickhouse-server:26.3.62.3` |
+| `clickhouse` | `clickhouse-server` (unpinned; box runs 26.7.1.1315) | `clickhouse-server:26.7.1.1315` (pin to the running version — no upgrade) |
 
 Plus the STAGE 1 flags in the shared `&langfuse-env` anchor:
 ```yaml
@@ -52,23 +52,33 @@ unchanged.
 
 ## Pre-flight (while the box still runs Langfuse v3)
 
-### 1. Confirm all v3 background migrations have finished — must return zero rows
+### 1. Check background migrations (while on v3)
 ```bash
 sudo docker exec preaa-postgres psql -U psql -d langfuse -c \
   "SELECT name, failed_at, failed_reason FROM background_migrations WHERE finished_at IS NULL;"
 ```
-If any row comes back, let it finish on v3 first — the v4 migration can permanently
-delete rows that were never copied to ClickHouse.
+On this box (checked 2026-12-02) the only unfinished rows are the **dormant v4 steps**
+seeded by the latest v3 image — `20260701_v4_step_1..5` (create root spans, rewrite
+observations, the two event backfills, drop sorting tables), all with `failed_at =
+NULL`. That is the expected v3 pre-upgrade state: they stay dormant while
+`LANGFUSE_MIGRATION_V4_WRITE_MODE=legacy` and the backfill/drop flags are off
+(STAGE 1), and run later under STAGE 2/3 control. **A blocker is any _non_-`v4_step`
+row with `finished_at IS NULL`, or any row with a `failed_at`/`failed_reason`** —
+those are stuck v3 migrations and must finish on v3 first, or the v4 migration can
+delete rows that were never copied. The guide's literal "zero rows" check predates
+these dormant entries; for belt-and-suspenders on a one-way migration, confirm in the
+[Langfuse v4 discussion](https://github.com/orgs/langfuse/discussions/12518) before
+STEP B. Do **not** hand-edit `finished_at` on these rows.
 
-### 2. Confirm ClickHouse ≥ 25.12
+### 2. ClickHouse version — already satisfied
 ```bash
-sudo docker exec preaa-clickhouse clickhouse-client -u clickhouse \
-  --password "$CLICKHOUSE_PASSWORD" --query "SELECT version()"
+sudo docker exec preaa-clickhouse clickhouse-server --version
 ```
-The box currently runs `clickhouse-server` unpinned (latest). v4 needs ≥ 25.12; the
-compose pins `26.3.62.3`. If the running version is already ≥ 25.12 you can keep it
-and the pin just makes it reproducible; otherwise ClickHouse is upgraded when you
-recreate it in STEP A.
+The box runs **26.7.1.1315** (checked 2026-12-02) — already well past v4's 25.12 floor.
+The compose pins this exact running version (`26.7.1.1315`) purely for reproducibility,
+so there is **no ClickHouse upgrade** here; STEP A just recreates the container on the
+same version to apply the pin. (Do not pin a lower version — ClickHouse downgrades are
+unsupported.)
 
 ### 3. Apply the ClickHouse GRANTs (user `clickhouse`, single-node)
 ```sql
@@ -107,12 +117,13 @@ aws s3 sync . "s3://$BUCKET/compose" --delete --exclude '.git/*' --exclude 'stac
 sudo aws s3 sync "s3://$BUCKET/compose" /opt/preaa
 ```
 
-### STEP A — ClickHouse first (Langfuse still on v3)
+### STEP A — apply the ClickHouse pin (Langfuse still on v3)
+Same-version recreate (26.7.1.1315 → 26.7.1.1315); just brief ClickHouse downtime to
+pick up the pinned tag. Not a version change.
 ```bash
 cd /opt/preaa
-sudo docker compose --env-file stack.env pull clickhouse
 sudo docker compose --env-file stack.env up -d clickhouse
-sudo docker compose --env-file stack.env exec clickhouse clickhouse-client -u clickhouse --password "$CLICKHOUSE_PASSWORD" --query "SELECT version()"
+sudo docker compose --env-file stack.env exec clickhouse clickhouse-server --version
 ```
 Confirm healthy, then apply the GRANTs (pre-flight step 3) if not already done.
 

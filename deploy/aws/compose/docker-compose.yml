@@ -42,7 +42,7 @@ services:
       retries: 10
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.3.62.3
+    image: clickhouse/clickhouse-server:26.7.1.1315
     container_name: preaa-clickhouse
     restart: unless-stopped
     user: "101:101"
