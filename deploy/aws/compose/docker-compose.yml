@@ -42,7 +42,7 @@ services:
       retries: 10
 
   clickhouse:
-    image: clickhouse/clickhouse-server
+    image: clickhouse/clickhouse-server:26.3.62.3
     container_name: preaa-clickhouse
     restart: unless-stopped
     user: "101:101"
@@ -74,7 +74,7 @@ services:
       start_period: 1s
 
   langfuse-worker:
-    image: langfuse/langfuse-worker:3
+    image: langfuse/langfuse-worker:4
     container_name: preaa-langfuse-worker
     restart: unless-stopped
     depends_on: &langfuse-deps
@@ -94,9 +94,18 @@ services:
       NEXTAUTH_SECRET: "${NEXTAUTH_SECRET}"
       LANGFUSE_INIT_PROJECT_PUBLIC_KEY: "${LANGFUSE_PUBLIC_KEY}"
       LANGFUSE_INIT_PROJECT_SECRET_KEY: "${LANGFUSE_SECRET_KEY}"
+      # --- Langfuse v4 staged migration (see LANGFUSE_V4_MIGRATION.md) ---
+      # STAGE 1 (legacy): v4 keeps v3 ingestion + read behavior while the schema
+      # migrates, so existing producers on older Langfuse SDKs keep working.
+      # Advance to STAGE 2 (dual) then STAGE 3 (events_only) per the runbook.
+      # This is the shared anchor, so it applies to both worker and web.
+      LANGFUSE_MIGRATION_V4_WRITE_MODE: legacy
+      LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR: dual_write
+      LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "false"
+      LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL: "false"
 
   langfuse-web:
-    image: langfuse/langfuse:3
+    image: langfuse/langfuse:4
     container_name: preaa-langfuse-web
     restart: unless-stopped
     depends_on: *langfuse-deps
@@ -109,7 +118,7 @@ services:
       NEXTAUTH_URL: "${LANGFUSE_NEXTAUTH_URL:-http://localhost:3000}"
 
   litellm:
-    image: ghcr.io/berriai/litellm:litellm_stable_release_branch-v1.68.0-stable
+    image: ghcr.io/berriai/litellm:v1.83.14-stable
     container_name: preaa-litellm
     restart: unless-stopped
     ports:
@@ -145,7 +154,7 @@ services:
       - preaa-langflow-components:/app/custom_components/
 
   n8n:
-    image: docker.n8n.io/n8nio/n8n:2.47.5
+    image: docker.n8n.io/n8nio/n8n:2.49.9
     container_name: preaa-n8n
     restart: unless-stopped
     ports:
@@ -165,7 +174,7 @@ services:
       - preaa-n8n-data:/home/node/.n8n
 
   open-webui:
-    image: ghcr.io/open-webui/open-webui:main
+    image: ghcr.io/open-webui/open-webui:v0.13.5
     container_name: preaa-open-webui
     restart: unless-stopped
     ports:
