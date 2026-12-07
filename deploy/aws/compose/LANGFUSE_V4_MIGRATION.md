@@ -52,6 +52,12 @@ unchanged.
 
 ## Pre-flight (while the box still runs Langfuse v3)
 
+> **Helper script.** `./langfuse-v4-preflight.sh` (this directory) wraps the backup,
+> GRANT, and quiesce steps below for this box (`i-02b692ebe73d75f30`, us-east-1) over
+> SSM, keeping the ClickHouse/Postgres passwords inside their containers. Subcommands:
+> `volumes`, `snapshot`, `snapshot-status`, `grants-show`, `grants`, `quiesce` — run
+> them one at a time. The manual commands are kept below so every step stays auditable.
+
 ### 1. Check background migrations (while on v3)
 ```bash
 sudo docker exec preaa-postgres psql -U psql -d langfuse -c \
@@ -81,6 +87,8 @@ same version to apply the pin. (Do not pin a lower version — ClickHouse downgr
 unsupported.)
 
 ### 3. Apply the ClickHouse GRANTs (user `clickhouse`, single-node)
+Apply with `./langfuse-v4-preflight.sh grants` (it prints the grants before and
+after), or paste this SQL into a `clickhouse-client` session on the box:
 ```sql
 GRANT DROP VIEW ON default.* TO clickhouse;
 GRANT ALTER ADD COLUMN, ALTER MODIFY COLUMN, ALTER VIEW MODIFY QUERY ON default.* TO clickhouse;
@@ -93,11 +101,19 @@ GRANT SELECT ON system.query_log* TO clickhouse;
 GRANT SYSTEM SYNC REPLICA, SYSTEM MERGES, ALTER SETTINGS ON default.observations_pid_tid_sorting TO clickhouse;
 -- single-node: the clustered grants (READ ON REMOTE, CLUSTER ON *.*) are NOT needed.
 ```
-(The `observations_pid_tid_sorting` table is created by the v4 migration; if it does
-not exist yet, grant it after STAGE 1 boot, before the backfill.)
+All nine grants go in this one pre-flight batch — the `observations_pid_tid_sorting`
+grant included, even though that table doesn't exist until the v4 migration creates
+it. ClickHouse records grants by name, so granting on a not-yet-existing table
+succeeds; this matches the official guide, which applies every grant to
+`CLICKHOUSE_USER` before the upgrade. The `system.query_log*` wildcard is likewise
+valid grant syntax on this box's ClickHouse (26.7 supports wildcard grants).
+Re-running the batch is harmless — the grants are idempotent.
 
 ### 4. Back up — immediately before the v4 boot
-Snapshot **both** (EBS snapshot of the data volume is simplest, or dump each):
+Run `./langfuse-v4-preflight.sh snapshot`, then `… snapshot-status` until every row
+shows `State=completed`. It snapshots **every** attached volume, so PG + ClickHouse
+both land in one call. By hand, snapshot **both** (EBS snapshot of the data volume is
+simplest, or dump each):
 - Postgres `langfuse` DB (`preaa-postgres`, volume `preaa-postgres-data`).
 - ClickHouse (`preaa-clickhouse`, volume `preaa-clickhouse-data`).
 
